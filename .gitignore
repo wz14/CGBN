@@ -1,1 +1,2 @@
 perf_tests/*_tester
+perf_tests/*.csv
