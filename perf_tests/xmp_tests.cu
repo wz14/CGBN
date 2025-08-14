@@ -129,13 +129,11 @@ __device__ __forceinline__ void xmp_tester<tpi, bits>::x_test_mul(xmp_tester<tpi
   int32_t   LOOPS=LOOP_COUNT(bits, xt_mul);
   bn_t      x0, x1, r;
   bn_wide_t w;
-
-  _env.load(x0, &(instances[_instance].x0));
-  _env.load(x1, &(instances[_instance].x1));
-
   _env.set(r, x0);
   #pragma unroll 4
   for(int32_t loop=0;loop<LOOPS;loop++) {
+    _env.load(x0, &(instances[_instance].x0));
+    _env.load(x1, &(instances[_instance].x1));
     _env.mul_wide(w, r, x0);
     _env.set(r, w._low);
   }
