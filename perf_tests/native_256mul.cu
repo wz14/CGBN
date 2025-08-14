@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cuda_runtime.h>
 
-struct uint256_t {
+struct __align__(32) uint256_t {
     unsigned __int128 lo;
     unsigned __int128 hi;
 };
@@ -21,24 +21,29 @@ __device__ __forceinline__ uint256_t mul256_uint128(const uint256_t& a, const ui
     return result;
 }
 
-#define LOOP 10
+#define MUL_EACH_READ 8
+#define LOOP 8  // 可调：2~16 之间试，权衡寄存器压力与吞吐
 
-__global__ void xmp_bench_mul256_uint128_kernel_loop(const uint256_t* a, const uint256_t* b, uint256_t* out, int count) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx < count) {
-        uint256_t a_local[LOOP], b_local[LOOP], out_local[LOOP];
+__global__ void xmp_bench_mul256_uint128_kernel_loop(const uint256_t* a,
+                                                     const uint256_t* b,
+                                                     uint256_t* out,
+                                                     int count) {
+    const int tid    = blockIdx.x * blockDim.x + threadIdx.x;
+    const int stride = blockDim.x * gridDim.x;
+
+    // 外层以 step = LOOP*stride 走完整个数组
+    for (int base = tid; base < count; base += LOOP * stride) {
         #pragma unroll
-        for (int i = 0; i < LOOP; ++i) {
-            a_local[i] = a[idx + i];
-            b_local[i] = b[idx + i];
-        }
-        #pragma unroll
-        for (int i = 0; i < LOOP; ++i) {
-            out_local[i] = mul256_uint128(a_local[i], b_local[i]);
-        }
-        #pragma unroll
-        for (int i = 0; i < LOOP; ++i) {
-            out[idx + i] = out_local[i];
+        for (int k = 0; k < LOOP; ++k) {
+            int idx = base + k * stride;  // 关键：同一 k 上，warp 内线程的 idx 连续
+            if (idx < count) {
+                uint256_t av = a[idx];
+                uint256_t bv = b[idx];
+                for (int j = 0; j < 8; ++j) {
+                    av = mul256_uint128(av, bv);
+                }
+                out[idx] = av;
+            }
         }
     }
 }
@@ -64,7 +69,7 @@ int main() {
     fflush(stdout);
 
     const int threads_per_block = 256;
-    const int repeat = 2000;
+    const int repeat = 200;
     const int polynomial_length = 8196;
     const int count = repeat * polynomial_length;
 
@@ -112,24 +117,24 @@ int main() {
     cudaMemcpy(d_a, p_a, count * sizeof(uint256_t), cudaMemcpyHostToDevice);
     cudaMemcpy(d_b, p_b, count * sizeof(uint256_t), cudaMemcpyHostToDevice);
 
-    int blocks = (count + threads_per_block - 1) / threads_per_block;
+    int blocks = (count/LOOP + threads_per_block - 1) / threads_per_block;
     printf("Launching kernel with %d blocks and %d threads per block\n", blocks, threads_per_block);
 
     // warm up
-    xmp_bench_mul256_uint128_kernel<<<blocks, threads_per_block>>>(d_a, d_b, d_out, count);
+    xmp_bench_mul256_uint128_kernel_loop<<<blocks, threads_per_block>>>(d_a, d_b, d_out, count);
 
     cudaEvent_t start, stop;
     cudaEventCreate(&start);
     cudaEventCreate(&stop);
     cudaEventRecord(start);
 
-    xmp_bench_mul256_uint128_kernel<<<blocks, threads_per_block>>>(d_a, d_b, d_out, count);
+    xmp_bench_mul256_uint128_kernel_loop<<<blocks, threads_per_block>>>(d_a, d_b, d_out, count);
 
     cudaEventRecord(stop);
     cudaEventSynchronize(stop);
     float milliseconds = 0;
     cudaEventElapsedTime(&milliseconds, start, stop);
-    printf("Time elapsed: %f ms\n, average %f ns\n", milliseconds, (milliseconds * 1e6) / count);
+    printf("Time elapsed: %f ms\n, average %f ns\n", milliseconds, (milliseconds * 1e6) / count / MUL_EACH_READ);
 
     cudaDeviceSynchronize();
 
@@ -138,6 +143,11 @@ int main() {
     cudaFree(d_a);
     cudaFree(d_b);
     cudaFree(d_out);
+
+    // random check
+    print_uint256(p_out[1245]);
+    print_uint256(p_a[1245]);
+    print_uint256(p_b[1245]);
 
     free(p_a);
     free(p_b);
