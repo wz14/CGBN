@@ -22,7 +22,7 @@ __device__ __forceinline__ uint256_t mul256_uint128(const uint256_t& a, const ui
 }
 
 #define MUL_EACH_READ 8
-#define LOOP 8  // 可调：2~16 之间试，权衡寄存器压力与吞吐
+#define LOOP 4  // 可调：2~16 之间试，权衡寄存器压力与吞吐
 
 __global__ void xmp_bench_mul256_uint128_kernel_loop(const uint256_t* a,
                                                      const uint256_t* b,
@@ -39,7 +39,7 @@ __global__ void xmp_bench_mul256_uint128_kernel_loop(const uint256_t* a,
             if (idx < count) {
                 uint256_t av = a[idx];
                 uint256_t bv = b[idx];
-                for (int j = 0; j < 8; ++j) {
+                for (int j = 0; j < MUL_EACH_READ; ++j) {
                     av = mul256_uint128(av, bv);
                 }
                 out[idx] = av;
