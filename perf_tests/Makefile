@@ -64,3 +64,6 @@ turing:
 ampere:
 	nvcc $(INC) $(LIB) -I../include -arch=sm_80 xmp_tester.cu -o xmp_tester -lgmp
 
+native:
+	nvcc -arch=sm_75 -O3 -o native_256mul native_256mul.cu
+
