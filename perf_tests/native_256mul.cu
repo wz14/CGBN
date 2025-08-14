@@ -21,6 +21,62 @@ __device__ __forceinline__ uint256_t mul256_uint128(const uint256_t& a, const ui
     return result;
 }
 
+// CUDA设备内联函数：256位乘法，仅保留低256位（mod 2^256）
+// 这是一个利用64位乘法内在函数__umul128实现的正确版本。
+__device__ __forceinline__ uint256_t mul256_mod(const uint256_t &a, const uint256_t &b) {
+    uint256_t result;
+    
+    // 将128位操作数分解为64位段
+    unsigned long long a_lo_lo = (unsigned long long)a.lo;
+    unsigned long long a_lo_hi = (unsigned long long)(a.lo >> 64);
+    unsigned long long a_hi_lo = (unsigned long long)a.hi;
+
+    unsigned long long b_lo_lo = (unsigned long long)b.lo;
+    unsigned long long b_lo_hi = (unsigned long long)(b.lo >> 64);
+    unsigned long long b_hi_lo = (unsigned long long)b.hi;
+
+    // 核心思想是长乘法（grade school multiplication）
+    // P = (a_lo*b_lo) + (a_lo*b_hi)*2^128 + (a_hi*b_lo)*2^128 + (a_hi*b_hi)*2^256
+    // 模 2^256 后，我们只关心前三项。
+    
+    // a.lo * b.lo 乘积，产生一个256位结果。
+    unsigned long long p_lo_lo = a_lo_lo * b_lo_lo;
+    unsigned long long p_lo_hi = 0;
+    unsigned long long carry = 0;
+
+    // 中间项乘法和累加
+    unsigned long long temp_lo = a_lo_lo * b_lo_hi;
+    unsigned long long temp_hi = a_lo_hi * b_lo_lo;
+
+    p_lo_hi = __umul64hi(a_lo_lo, b_lo_lo); // a_lo_lo * b_lo_lo 的高64位
+    p_lo_hi += temp_lo;
+    carry = (p_lo_hi < temp_lo); // 检查溢出
+
+    p_lo_hi += temp_hi;
+    carry += (p_lo_hi < temp_hi); // 检查溢出
+
+    // p_lo_hi 现在是 a.lo * b.lo 的高64位，再加上两个中间项的低64位
+    // carry 是 a.lo * b.lo 完整乘积的进位
+    
+    // 最终结果的低128位
+    result.lo = ((unsigned __int128)p_lo_hi << 64) | p_lo_lo;
+
+    // 最终结果的高128位 (a.hi*b.lo + a.lo*b.hi) + carry from a.lo*b.lo
+    unsigned long long sum_hi_lo = a_hi_lo * b_lo_lo;
+    unsigned long long sum_hi_hi = __umul64hi(a_hi_lo, b_lo_lo);
+
+    sum_hi_lo += a_lo_lo * b_hi_lo;
+    if(sum_hi_lo < a_lo_lo * b_hi_lo) { // check overflow
+        sum_hi_hi++;
+    }
+
+    sum_hi_hi += carry;
+
+    result.hi = ((unsigned __int128)sum_hi_hi << 64) | sum_hi_lo;
+
+    return result;
+}
+
 #define MUL_EACH_READ 8
 #define LOOP 4  // 可调：2~16 之间试，权衡寄存器压力与吞吐
 
@@ -40,7 +96,7 @@ __global__ void xmp_bench_mul256_uint128_kernel_loop(const uint256_t* a,
                 uint256_t av = a[idx];
                 uint256_t bv = b[idx];
                 for (int j = 0; j < MUL_EACH_READ; ++j) {
-                    av = mul256_uint128(av, bv);
+                    av = mul256_mod(av, bv);
                 }
                 out[idx] = av;
             }
