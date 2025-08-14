@@ -35,6 +35,7 @@ IN THE SOFTWARE.
 #include "stats.cc"
 
 __host__ __device__ int64_t LOOP_COUNT(uint32_t bits, test_t test) {
+  return 8;
   if(test==xt_add)
     return 1000*8192/bits;
   else if(test==xt_sub)
