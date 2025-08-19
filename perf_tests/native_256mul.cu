@@ -6,27 +6,10 @@ struct __align__(32) uint256_t {
     unsigned __int128 hi;
 };
 
-__device__ __forceinline__ uint256_t mul256_uint128(const uint256_t& a, const uint256_t& b) {
-    // 分块乘法
-    unsigned __int128 AlBl = a.lo * b.lo;
-    unsigned __int128 AhBl = a.hi * b.lo;
-    unsigned __int128 AlBh = a.lo * b.hi;
-    unsigned __int128 AhBh = a.hi * b.hi;
 
-    uint256_t result;
-    result.lo = AlBl;
-    unsigned __int128 mid = AhBl + AlBh + (AlBl >> 64);
-    result.hi = AhBh + (mid >> 64);
-    result.lo += (mid << 64); // 低位加上中间部分
-    return result;
-}
-
-// CUDA设备内联函数：256位乘法，仅保留低256位（mod 2^256）
-// 这是一个利用64位乘法内在函数__umul128实现的正确版本。
 __device__ __forceinline__ uint256_t mul256_mod(const uint256_t &a, const uint256_t &b) {
     uint256_t result;
     
-    // 将128位操作数分解为64位段
     unsigned long long a_lo_lo = (unsigned long long)a.lo;
     unsigned long long a_lo_hi = (unsigned long long)(a.lo >> 64);
     unsigned long long a_hi_lo = (unsigned long long)a.hi;
@@ -35,33 +18,22 @@ __device__ __forceinline__ uint256_t mul256_mod(const uint256_t &a, const uint25
     unsigned long long b_lo_hi = (unsigned long long)(b.lo >> 64);
     unsigned long long b_hi_lo = (unsigned long long)b.hi;
 
-    // 核心思想是长乘法（grade school multiplication）
-    // P = (a_lo*b_lo) + (a_lo*b_hi)*2^128 + (a_hi*b_lo)*2^128 + (a_hi*b_hi)*2^256
-    // 模 2^256 后，我们只关心前三项。
-    
-    // a.lo * b.lo 乘积，产生一个256位结果。
     unsigned long long p_lo_lo = a_lo_lo * b_lo_lo;
     unsigned long long p_lo_hi = 0;
     unsigned long long carry = 0;
 
-    // 中间项乘法和累加
     unsigned long long temp_lo = a_lo_lo * b_lo_hi;
     unsigned long long temp_hi = a_lo_hi * b_lo_lo;
 
-    p_lo_hi = __umul64hi(a_lo_lo, b_lo_lo); // a_lo_lo * b_lo_lo 的高64位
+    p_lo_hi = __umul64hi(a_lo_lo, b_lo_lo); 
     p_lo_hi += temp_lo;
-    carry = (p_lo_hi < temp_lo); // 检查溢出
+    carry = (p_lo_hi < temp_lo); 
 
     p_lo_hi += temp_hi;
-    carry += (p_lo_hi < temp_hi); // 检查溢出
+    carry += (p_lo_hi < temp_hi);
 
-    // p_lo_hi 现在是 a.lo * b.lo 的高64位，再加上两个中间项的低64位
-    // carry 是 a.lo * b.lo 完整乘积的进位
-    
-    // 最终结果的低128位
     result.lo = ((unsigned __int128)p_lo_hi << 64) | p_lo_lo;
 
-    // 最终结果的高128位 (a.hi*b.lo + a.lo*b.hi) + carry from a.lo*b.lo
     unsigned long long sum_hi_lo = a_hi_lo * b_lo_lo;
     unsigned long long sum_hi_hi = __umul64hi(a_hi_lo, b_lo_lo);
 
@@ -78,7 +50,7 @@ __device__ __forceinline__ uint256_t mul256_mod(const uint256_t &a, const uint25
 }
 
 #define MUL_EACH_READ 8
-#define LOOP 4  // 可调：2~16 之间试，权衡寄存器压力与吞吐
+#define LOOP 4  
 
 __global__ void xmp_bench_mul256_uint128_kernel_loop(const uint256_t* a,
                                                      const uint256_t* b,
@@ -87,11 +59,10 @@ __global__ void xmp_bench_mul256_uint128_kernel_loop(const uint256_t* a,
     const int tid    = blockIdx.x * blockDim.x + threadIdx.x;
     const int stride = blockDim.x * gridDim.x;
 
-    // 外层以 step = LOOP*stride 走完整个数组
     for (int base = tid; base < count; base += LOOP * stride) {
         #pragma unroll
         for (int k = 0; k < LOOP; ++k) {
-            int idx = base + k * stride;  // 关键：同一 k 上，warp 内线程的 idx 连续
+            int idx = base + k * stride;  
             if (idx < count) {
                 uint256_t av = a[idx];
                 uint256_t bv = b[idx];
@@ -104,17 +75,9 @@ __global__ void xmp_bench_mul256_uint128_kernel_loop(const uint256_t* a,
     }
 }
 
-__global__ void xmp_bench_mul256_uint128_kernel(const uint256_t* a, const uint256_t* b, uint256_t* out, int count) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx < count) {
-        out[idx] = mul256_uint128(a[idx], b[idx]);
-    }
-}
 
-// ...existing code...
 
 void print_uint256(const uint256_t& x) {
-    // 只打印高低 128 位的十六进制
     printf("hi: 0x%016llx%016llx, lo: 0x%016llx%016llx\n",
         (unsigned long long)(x.hi >> 64), (unsigned long long)x.hi,
         (unsigned long long)(x.lo >> 64), (unsigned long long)x.lo);
@@ -137,7 +100,7 @@ int main() {
         return -1;
     }
 
-    printf("init random input data\n");
+    printf("Initialize random input data\n");
     fflush(stdout);
     for (int i = 0; i < count; ++i) {
         p_a[i].lo = i + 1;
